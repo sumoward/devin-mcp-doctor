@@ -1,11 +1,25 @@
 import json
 import os
+import re
 from pathlib import Path, PureWindowsPath
 
 
 MANIFESTS = (".devin-plugin/plugin.json", ".claude-plugin/plugin.json", "plugin.json")
 MCP_FILES = {".mcp.json", "mcp.json", "mcp_config.json", "mcp_config.local.json"}
 SETTINGS_FILES = {"config.json", "config.local.json"}
+JSONC_TOKEN = re.compile(r'"(?:[^"\\]|\\.)*"|//[^\r\n]*|/\*[\s\S]*?\*/|[,}\]]')
+
+
+def jsonc_loads(text):
+    without_comments = JSONC_TOKEN.sub(
+        lambda match: " " if match[0].startswith("/") else match[0], text,
+    )
+    without_trailing_commas = JSONC_TOKEN.sub(
+        lambda match: "" if match[0] == "," and
+        without_comments[match.end():].lstrip().startswith(("}", "]")) else match[0],
+        without_comments,
+    )
+    return json.loads(without_trailing_commas)
 
 
 def user_config_dir():
@@ -40,7 +54,7 @@ class ConfigScan:
     def read(self, path):
         self.files.add(path)
         try:
-            data = json.loads(path.read_text(encoding="utf-8-sig"))
+            data = jsonc_loads(path.read_text(encoding="utf-8-sig"))
         except (ValueError, OSError, RecursionError):
             self.error(path, "could not read a valid JSON object")
             return {}

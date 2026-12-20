@@ -153,3 +153,22 @@ def test_bad_and_empty_config_errors_are_sanitized(tmp_path, capsys):
     write_json(file, {"mcpServers": {}})
     assert main(["--path", str(file), "--json"]) == 1
     assert "no MCP servers found" in capsys.readouterr().out
+
+
+def test_jsonc_configs_preserve_strings(tmp_path):
+    file = tmp_path / "mcp_config.json"
+    file.write_text(r'''
+    {
+      // configuration
+      "mcpServers": {
+        /* keep the URL and comment-like text in the string */
+        "example": {"url": "https://example.invalid/mcp", "args": ["say \"/*,]*/\"",],},
+      },
+    }
+    ''', encoding="utf-8")
+    scan = ConfigScan()
+    scan.path(file)
+    assert not scan.errors
+    assert scan.servers == [(file, "example", {
+        "url": "https://example.invalid/mcp", "args": ['say "/*,]*/"'],
+    }, None)]
