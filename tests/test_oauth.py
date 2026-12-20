@@ -1,3 +1,4 @@
+import errno
 import json
 import socket
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -6,7 +7,7 @@ from threading import Thread
 import pytest
 
 from devin_mcp_doctor.cli import main
-from devin_mcp_doctor.oauth import probe_metadata
+from devin_mcp_doctor.oauth import connect_address, probe_metadata
 
 
 @pytest.fixture
@@ -112,6 +113,34 @@ def test_loopback_http_blocked_by_default(tmp_path, capsys, metadata_server):
     assert code == 0
     assert report["dcr"] == "unknown"
     assert requests == []
+
+
+def test_connect_address_tries_next_address_if_socket_family_is_unsupported(monkeypatch):
+    calls = []
+
+    class IPv4Socket:
+        def settimeout(self, timeout):
+            assert timeout == 1
+
+        def connect(self, address):
+            calls.append(address)
+
+    ipv4_socket = IPv4Socket()
+
+    def open_socket(family, socktype, protocol):
+        calls.append(family)
+        if family == socket.AF_INET6:
+            raise OSError(errno.EAFNOSUPPORT, "Address family not supported")
+        return ipv4_socket
+
+    monkeypatch.setattr("devin_mcp_doctor.oauth.socket.socket", open_socket)
+    ipv4 = ("8.8.8.8", 443)
+    addresses = [
+        (socket.AF_INET6, socket.SOCK_STREAM, 6, "", ("2001:4860:4860::8888", 443, 0, 0)),
+        (socket.AF_INET, socket.SOCK_STREAM, 6, "", ipv4),
+    ]
+    assert connect_address(addresses, 1) is ipv4_socket
+    assert calls == [socket.AF_INET6, socket.AF_INET, ipv4]
 
 
 @pytest.mark.parametrize("address", ["10.2.3.4", "169.254.169.254", "::ffff:127.0.0.1"])

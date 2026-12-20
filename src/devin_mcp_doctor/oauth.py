@@ -28,7 +28,10 @@ def well_known(parts, path):
 
 def connect_address(addresses, timeout):
     for family, socktype, protocol, _, address in addresses:
-        sock = socket.socket(family, socktype, protocol)
+        try:
+            sock = socket.socket(family, socktype, protocol)
+        except OSError:
+            continue
         try:
             sock.settimeout(timeout)
             sock.connect(address)
