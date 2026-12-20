@@ -89,7 +89,7 @@ def login_help(name, provider):
     return {"bash": bash, "powershell": powershell}
 
 
-def check_server(source, name, server, layout, probe, timeout):
+def check_server(source, name, server, layout, probe, timeout, allow_private):
     report = {"source": str(source), "server": name, "secrets": list(references(server, layout))}
     failed = any(item["status"] != "resolves" for item in report["secrets"])
     url = server.get("url")
@@ -99,7 +99,7 @@ def check_server(source, name, server, layout, probe, timeout):
     if server.get("disabled") is True:
         report["oauth"] = {"dcr": "skipped", "basis": "disabled server"}
         return report, failed
-    status, basis, provider = inspect_oauth(url, probe, timeout)
+    status, basis, provider = inspect_oauth(url, probe, timeout, allow_private)
     configured = client_configured(server, layout)
     oauth = report["oauth"] = {"dcr": status, "basis": basis, "client_id_configured": configured}
     if status == "not_advertised" and not configured:
@@ -164,6 +164,8 @@ def main(argv=None):
     network.add_argument("--probe", dest="probe", action="store_true", default=True,
                          help="probe public OAuth metadata without credentials (default)")
     network.add_argument("--offline", dest="probe", action="store_false", help="do not make HTTP requests")
+    parser.add_argument("--allow-private-probes", action="store_true",
+                        help="allow private HTTPS and loopback HTTP metadata (trusted configs only)")
     parser.add_argument("--timeout", type=positive_timeout, default=3.0, help="per-request socket timeout in seconds")
     args = parser.parse_args(argv)
     scan = ConfigScan()
@@ -177,7 +179,9 @@ def main(argv=None):
     report = {"servers": [], "errors": scan.errors}
     failed = bool(scan.errors)
     for source, name, server, layout in scan.servers:
-        entry, problem = check_server(source, name, server, layout, args.probe, args.timeout)
+        entry, problem = check_server(
+            source, name, server, layout, args.probe, args.timeout, args.allow_private_probes,
+        )
         report["servers"].append(entry)
         failed |= problem
     if args.json:

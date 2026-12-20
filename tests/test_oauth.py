@@ -1,16 +1,16 @@
 import json
+import socket
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Thread
 
 import pytest
 
 from devin_mcp_doctor.cli import main
+from devin_mcp_doctor.oauth import probe_metadata
 
 
 @pytest.fixture
-def metadata_server(monkeypatch):
-    monkeypatch.setenv("NO_PROXY", "127.0.0.1")
-    monkeypatch.setenv("no_proxy", "127.0.0.1")
+def metadata_server():
     requests, routes = [], {}
 
     class Handler(BaseHTTPRequestHandler):
@@ -64,7 +64,7 @@ def test_metadata_discovery(tmp_path, capsys, metadata_server, auth_path, suppor
     routes[auth_path] = {"issuer": issuer}
     if supported:
         routes[auth_path]["registration_endpoint"] = origin + "/never-post-here"
-    code, oauth = run_check(tmp_path, capsys, resource)
+    code, oauth = run_check(tmp_path, capsys, resource, "--allow-private-probes")
     assert code == (0 if supported else 1)
     assert oauth["dcr"] == ("supported" if supported else "not_advertised")
     assert requests[0][0] == "/.well-known/oauth-protected-resource/mcp"
@@ -79,7 +79,7 @@ def test_metadata_unavailable_or_unrelated_is_not_a_dcr_failure(tmp_path, capsys
     routes["/.well-known/oauth-protected-resource"] = {
         "resource": origin + "/something-else", "authorization_servers": [origin],
     }
-    code, oauth = run_check(tmp_path, capsys, resource, "--probe")
+    code, oauth = run_check(tmp_path, capsys, resource, "--probe", "--allow-private-probes")
     assert code == 0
     assert oauth["dcr"] == "unknown"
     assert [path for path, _, _ in requests] == [
@@ -94,7 +94,50 @@ def test_metadata_unavailable_or_unrelated_is_not_a_dcr_failure(tmp_path, capsys
 ])
 def test_probes_skip_offline_and_sensitive_urls(tmp_path, capsys, metadata_server, suffix, flags, status):
     origin, _, requests = metadata_server
-    code, report = run_check(tmp_path, capsys, origin + suffix, *flags)
+    code, report = run_check(tmp_path, capsys, origin + suffix, "--allow-private-probes", *flags)
     assert code == 0
     assert report["dcr"] == status
     assert requests == []
+
+
+def test_loopback_http_blocked_by_default(tmp_path, capsys, metadata_server):
+    origin, _, requests = metadata_server
+    code, report = run_check(tmp_path, capsys, origin + "/mcp")
+    assert code == 0
+    assert report["dcr"] == "unknown"
+    assert requests == []
+
+
+@pytest.mark.parametrize("address", ["10.2.3.4", "169.254.169.254", "::ffff:127.0.0.1"])
+def test_private_issuer_dns_result_blocks_connection(monkeypatch, address):
+    resource = "https://example.invalid/mcp"
+    issuer = "https://issuer.invalid"
+    calls = []
+
+    class Response:
+        status = 200
+
+        def read(self, limit):
+            return json.dumps({"resource": resource, "authorization_servers": [issuer]}).encode()
+
+    class Connection:
+        def __init__(self, host, port, timeout):
+            calls.append(host)
+
+        def request(self, *args, **kwargs):
+            pass
+
+        def getresponse(self):
+            return Response()
+
+        def close(self):
+            pass
+
+    def resolve(host, port, **kwargs):
+        ip = "8.8.8.8" if host == "example.invalid" else address
+        return [(socket.AF_INET6 if ":" in ip else socket.AF_INET, socket.SOCK_STREAM, 6, "", (ip, port))]
+
+    monkeypatch.setattr("devin_mcp_doctor.oauth.socket.getaddrinfo", resolve)
+    monkeypatch.setattr("devin_mcp_doctor.oauth.http.client.HTTPSConnection", Connection)
+    assert probe_metadata(resource, 1, allow_private=False) == "unknown"
+    assert calls == ["example.invalid"]

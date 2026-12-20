@@ -1,16 +1,12 @@
+import http.client
+import ipaddress
 import json
-from urllib.error import URLError
+import socket
 from urllib.parse import urlsplit, urlunsplit
-from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 
 KNOWN = {"mcp.slack.com": "slack", "google-mcp.devin.ai": "google-productivity"}
 MAX_METADATA_BYTES = 256 * 1024
-
-
-class NoRedirects(HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        return None
 
 
 def web_url(value):
@@ -30,28 +26,63 @@ def well_known(parts, path):
     return urlunsplit((parts.scheme, parts.netloc, path, "", ""))
 
 
-def get_json(url, timeout):
-    opener = build_opener(NoRedirects())
+def connect_address(addresses, timeout):
+    for family, socktype, protocol, _, address in addresses:
+        sock = socket.socket(family, socktype, protocol)
+        try:
+            sock.settimeout(timeout)
+            sock.connect(address)
+            return sock
+        except OSError:
+            sock.close()
+    raise OSError("could not connect to a checked address")
+
+
+def get_json(url, timeout, allow_private):
+    parts = web_url(url)
+    if not parts or parts.query or parts.fragment or "$" in url:
+        return None
+    https = parts.scheme == "https"
+    if not https and not allow_private:
+        return None
+    port = parts.port if parts.port is not None else (443 if https else 80)
     try:
-        with opener.open(Request(url, headers={"Accept": "application/json"}), timeout=timeout) as response:
+        addresses = socket.getaddrinfo(parts.hostname, port, type=socket.SOCK_STREAM)
+        ips = [ipaddress.ip_address(entry[4][0].split("%", 1)[0]) for entry in addresses]
+        ips = [getattr(ip, "ipv4_mapped", None) or ip for ip in ips]
+        if not ips or (not https and not all(ip.is_loopback for ip in ips)):
+            return None
+        if not allow_private and any(not ip.is_global or ip.is_multicast for ip in ips):
+            return None
+        connection_type = http.client.HTTPSConnection if https else http.client.HTTPConnection
+        connection = connection_type(parts.hostname, port, timeout=timeout)
+        # Pin the checked addresses without changing the Host header or TLS server name.
+        connection._create_connection = lambda *_: connect_address(addresses, timeout)
+        try:
+            connection.request("GET", parts.path, headers={"Accept": "application/json"})
+            response = connection.getresponse()
+            if response.status != 200:
+                return None
             body = response.read(MAX_METADATA_BYTES + 1)
+        finally:
+            connection.close()
         if len(body) <= MAX_METADATA_BYTES:
             data = json.loads(body)
             if isinstance(data, dict):
                 return data
-    except (URLError, OSError, ValueError, RecursionError):
+    except (OSError, ValueError, RecursionError):
         pass
     return None
 
 
-def probe_metadata(url, timeout):
+def probe_metadata(url, timeout, allow_private):
     resource = web_url(url)
     if not resource or resource.query or resource.fragment:
         return "unknown"
     resource_path = resource.path if resource.path != "/" else ""
     metadata_path = "/.well-known/oauth-protected-resource"
     for path in dict.fromkeys((metadata_path + resource_path, metadata_path)):
-        metadata = get_json(well_known(resource, path), timeout)
+        metadata = get_json(well_known(resource, path), timeout, allow_private)
         if metadata is None or metadata.get("resource") != url:
             continue
         issuers = metadata.get("authorization_servers")
@@ -74,7 +105,7 @@ def probe_metadata(url, timeout):
             path + "/.well-known/openid-configuration",
         )
         for candidate in dict.fromkeys(candidates):
-            metadata = get_json(well_known(parts, candidate), timeout)
+            metadata = get_json(well_known(parts, candidate), timeout, allow_private)
             if metadata is not None and metadata.get("issuer") == issuer:
                 endpoint = web_url(metadata.get("registration_endpoint"))
                 if endpoint and (parts.scheme != "https" or endpoint.scheme == "https"):
@@ -93,7 +124,7 @@ def probe_metadata(url, timeout):
     return "unknown"
 
 
-def inspect_oauth(url, enabled, timeout):
+def inspect_oauth(url, enabled, timeout, allow_private):
     resource = web_url(url)
     provider = KNOWN.get(resource.hostname) if resource else None
     if provider:
@@ -102,5 +133,5 @@ def inspect_oauth(url, enabled, timeout):
         return "skipped", "offline", None
     if not resource or resource.query or resource.fragment or "$" in url:
         return "unknown", "URL not safe to probe without interpolation", None
-    status = probe_metadata(url, timeout)
+    status = probe_metadata(url, timeout, allow_private)
     return status, "well-known metadata", None
