@@ -41,6 +41,29 @@ def plugin_layout(manifest):
     return "agent"
 
 
+def declaration_paths(declarations):
+    if isinstance(declarations, str):
+        return [declarations]
+    if isinstance(declarations, list):
+        return declarations
+    if isinstance(declarations, dict) and isinstance(declarations.get("paths"), list):
+        return declarations["paths"]
+    return []
+
+
+def plugin_mcp_path(root, value):
+    windows_path = PureWindowsPath(value)
+    if Path(value).is_absolute() or windows_path.anchor or ".." in windows_path.parts or value.startswith("~"):
+        return None
+    try:
+        file = (root / value).resolve()
+        if file.is_relative_to(root.resolve()):
+            return file
+    except (ValueError, OSError, RuntimeError):
+        pass
+    return None
+
+
 class ConfigScan:
     def __init__(self):
         self.servers = []
@@ -98,18 +121,13 @@ class ConfigScan:
         declarations = self.read(manifest).get("mcpServers", {}) if manifest else {}
         seen = set()
         exclusive = False
-        paths = []
-        if isinstance(declarations, str):
-            paths = [declarations]
-        elif isinstance(declarations, list):
-            paths = declarations
-        elif isinstance(declarations, dict) and isinstance(declarations.get("paths"), list):
-            paths = declarations["paths"]
+        paths = declaration_paths(declarations)
+        if isinstance(declarations, dict) and isinstance(declarations.get("paths"), list):
             exclusive = declarations.get("exclusive") is True
         elif isinstance(declarations, dict):
             self.add_servers(manifest, declarations, layout, seen)
             exclusive = bool(declarations)
-        else:
+        elif not isinstance(declarations, (str, list)):
             self.error(manifest, "invalid plugin mcpServers declaration")
 
         if not exclusive:
@@ -124,18 +142,33 @@ class ConfigScan:
             if not isinstance(value, str) or not value:
                 self.error(manifest, "invalid plugin MCP declaration path")
                 continue
-            windows_path = PureWindowsPath(value)
-            try:
-                file = (root / value).resolve()
-                if (Path(value).is_absolute() or windows_path.anchor
-                        or ".." in windows_path.parts or value.startswith("~")
-                        or not file.is_relative_to(root.resolve())):
-                    self.error(manifest, "plugin MCP declaration points outside the plugin")
-                    continue
-            except (ValueError, OSError, RuntimeError):
-                self.error(manifest, "invalid plugin MCP declaration path")
+            file = plugin_mcp_path(root, value)
+            if file is None:
+                self.error(manifest, "plugin MCP declaration has an invalid or out-of-plugin path")
                 continue
             self.config_file(file, layout, seen, allow_bare=True)
+
+    def direct_plugin_context(self, path):
+        target = path.resolve()
+        for root in path.parents:
+            manifest = next((file for file in manifest_candidates(root) if file.is_file()), None)
+            if not manifest:
+                continue
+            layout = plugin_layout(manifest)
+            if root == path.parent and (
+                path.name == ".mcp.json" or (layout == "agent" and path.name == "mcp.json")
+            ):
+                return layout, False
+            try:
+                data = jsonc_loads(manifest.read_text(encoding="utf-8-sig"))
+            except (OSError, ValueError, RecursionError):
+                continue
+            if isinstance(data, dict) and any(
+                plugin_mcp_path(root, value) == target
+                for value in declaration_paths(data.get("mcpServers")) if isinstance(value, str) and value
+            ):
+                return layout, True
+        return None, False
 
     def path(self, path):
         if path.is_dir():
@@ -145,9 +178,8 @@ class ConfigScan:
                 root = path.parent.parent if plugin_layout(path) != "agent" else path.parent
                 self.plugin(root, path)
             else:
-                layout = next((plugin_layout(file) for file in manifest_candidates(path.parent)
-                               if file.is_file()), None)
-                self.config_file(path, layout)
+                layout, declared = self.direct_plugin_context(path)
+                self.config_file(path, layout, allow_bare=declared)
         else:
             self.error(path, "path is not a readable file or directory")
 

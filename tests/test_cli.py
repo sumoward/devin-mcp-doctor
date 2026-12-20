@@ -187,3 +187,15 @@ def test_plugin_oauth_secret_is_a_failure_even_if_resolved(tmp_path, monkeypatch
 
     config = write_json(tmp_path / "standalone" / "mcp_config.json", {"mcpServers": {"standalone": server}})
     assert main(["--path", str(config), "--offline"]) == 0
+
+
+@pytest.mark.parametrize("wrapped", [False, True])
+def test_direct_scan_of_declared_nested_plugin_config(tmp_path, capsys, wrapped):
+    write_json(tmp_path / "plugin.json", {"mcpServers": {"paths": ["cfg/nested.json"], "exclusive": True}})
+    write_json(tmp_path / ".mcp.json", {"ignore-me": {}})
+    entries = {"nested": {"command": "test", "args": ["${PLUGIN_ROOT}"]}}
+    target = write_json(tmp_path / "cfg" / "nested.json", {"mcpServers": entries} if wrapped else entries)
+    assert main(["--path", str(target), "--offline", "--json"]) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert [entry["server"] for entry in report["servers"]] == ["nested"]
+    assert report["servers"][0]["secrets"][0]["via"] == "plugin runtime"
