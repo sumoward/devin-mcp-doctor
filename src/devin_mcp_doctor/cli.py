@@ -92,6 +92,9 @@ def login_help(name, provider):
 def check_server(source, name, server, layout, probe, timeout, allow_private):
     report = {"source": str(source), "server": name, "secrets": list(references(server, layout))}
     failed = any(item["status"] != "resolves" for item in report["secrets"])
+    if layout is not None and "oauthClientSecret" in server:
+        report["issues"] = ["Devin rejects oauthClientSecret in plugin MCP configs; remove that field."]
+        return report, True
     url = server.get("url")
     transport = server.get("transport", server.get("type"))
     if not isinstance(url, str) or transport not in (None, "http", "streamable-http", "sse"):
@@ -129,6 +132,8 @@ def print_report(report):
         print(f"{terminal(error['source'])}: {error['message']}")
     for entry in report["servers"]:
         print(f"{terminal(entry['server'])} ({terminal(entry['source'])})")
+        for issue in entry.get("issues", []):
+            print(f"  {issue}")
         if not entry["secrets"]:
             print("  No environment references found in checked fields.")
         for item in entry["secrets"]:

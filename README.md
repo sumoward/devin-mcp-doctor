@@ -43,7 +43,7 @@ devin-mcp-doctor --path path/to/trusted/plugin --probe --timeout 3
 - Probes connect directly over HTTPS to public addresses by default (no proxy). For a trusted private server, `--allow-private-probes` permits non-public HTTPS and loopback HTTP. A public HTTPS resource cannot redirect discovery to HTTP.
 - A supported registration endpoint is **advertised**, not validated. Missing or unusable metadata is `unknown`, not proof that a server lacks DCR. Known Slack and Google Productivity hosts are flagged even offline, based on the linked reports.
 
-Exit codes: **0** no confirmed problem (may include `unknown` or `skipped`); **1** missing/empty reference, no servers, config error, or DCR not advertised with no configured client ID; **2** invalid command-line arguments. `--json` writes a report with `servers` and `errors` arrays.
+Exit codes: **0** no confirmed problem (may include `unknown` or `skipped`); **1** missing/empty reference, no servers, config error, a plugin declaring a forbidden OAuth client secret, or DCR not advertised with no configured client ID; **2** invalid command-line arguments. `--json` writes a report with `servers` and `errors` arrays.
 
 ### Fix what the doctor reports
 

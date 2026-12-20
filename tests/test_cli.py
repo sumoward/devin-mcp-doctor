@@ -172,3 +172,18 @@ def test_jsonc_configs_preserve_strings(tmp_path):
     assert scan.servers == [(file, "example", {
         "url": "https://example.invalid/mcp", "args": ['say "/*,]*/"'],
     }, None)]
+
+
+def test_plugin_oauth_secret_is_a_failure_even_if_resolved(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("PLUGIN_SECRET", "do-not-print-plugin-secret")
+    server = {"oauthClientSecret": "${PLUGIN_SECRET}", "url": "https://example.invalid"}
+    manifest = write_json(tmp_path / ".devin-plugin" / "plugin.json", {"mcpServers": {"plugin": server}})
+    assert main(["--path", str(manifest), "--offline", "--json"]) == 1
+    out = capsys.readouterr().out
+    entry = json.loads(out)["servers"][0]
+    assert entry["secrets"][0]["status"] == "resolves"
+    assert "Devin rejects oauthClientSecret" in entry["issues"][0]
+    assert "do-not-print-plugin-secret" not in out
+
+    config = write_json(tmp_path / "standalone" / "mcp_config.json", {"mcpServers": {"standalone": server}})
+    assert main(["--path", str(config), "--offline"]) == 0
