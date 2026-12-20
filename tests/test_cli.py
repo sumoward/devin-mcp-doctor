@@ -3,7 +3,7 @@ import json
 import pytest
 
 from devin_mcp_doctor.cli import main
-from devin_mcp_doctor.config import ConfigScan
+from devin_mcp_doctor.config import ConfigScan, jsonc_loads
 
 
 def write_json(path, data):
@@ -172,6 +172,17 @@ def test_jsonc_configs_preserve_strings(tmp_path):
     assert scan.servers == [(file, "example", {
         "url": "https://example.invalid/mcp", "args": ['say "/*,]*/"'],
     }, None)]
+
+
+@pytest.mark.parametrize("source", [
+    '{"args": [,]}',
+    '{"headers": {/* comment */ ,}}',
+    '{"args": [, "value"]}',
+    '{"args": ["value",,]}',
+])
+def test_jsonc_rejects_commas_without_a_preceding_value(source):
+    with pytest.raises(json.JSONDecodeError):
+        jsonc_loads(source)
 
 
 def test_plugin_oauth_secret_is_a_failure_even_if_resolved(tmp_path, monkeypatch, capsys):
