@@ -1,0 +1,14 @@
+{
+  "mcpServers": {
+    "slack-mcp": {
+      "url": "https://mcp.slack.com/mcp"
+    },
+    "example": {
+      "url": "https://mcp.example.invalid/mcp",
+      "headers": {
+        "Authorization": "Bearer ${EXAMPLE_MCP_TOKEN}",
+        "X-Region": "${EXAMPLE_MCP_REGION:-local}"
+      }
+    }
+  }
+}
