@@ -16,6 +16,12 @@ def metadata_server():
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
             requests.append((self.path, self.headers.get("Authorization"), self.headers.get("X-API-Key")))
+            if routes.get(self.path) == "truncated-chunk":
+                self.send_response(200)
+                self.send_header("Transfer-Encoding", "chunked")
+                self.end_headers()
+                self.wfile.write(b"4\r\n{")
+                return
             if self.path in routes:
                 body = json.dumps(routes[self.path]).encode()
                 self.send_response(200)
@@ -116,6 +122,7 @@ def test_private_issuer_dns_result_blocks_connection(monkeypatch, address):
 
     class Response:
         status = 200
+        length = 0
 
         def read(self, limit):
             return json.dumps({"resource": resource, "authorization_servers": [issuer]}).encode()
@@ -141,3 +148,12 @@ def test_private_issuer_dns_result_blocks_connection(monkeypatch, address):
     monkeypatch.setattr("devin_mcp_doctor.oauth.http.client.HTTPSConnection", Connection)
     assert probe_metadata(resource, 1, allow_private=False) == "unknown"
     assert calls == ["example.invalid"]
+
+
+def test_truncated_chunk_leaves_a_report(tmp_path, capsys, metadata_server):
+    origin, routes, requests = metadata_server
+    routes["/.well-known/oauth-protected-resource/mcp"] = "truncated-chunk"
+    code, report = run_check(tmp_path, capsys, origin + "/mcp", "--allow-private-probes")
+    assert code == 0
+    assert report["dcr"] == "unknown"
+    assert requests[0][0] == "/.well-known/oauth-protected-resource/mcp"

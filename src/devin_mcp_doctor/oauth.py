@@ -64,13 +64,15 @@ def get_json(url, timeout, allow_private):
             if response.status != 200:
                 return None
             body = response.read(MAX_METADATA_BYTES + 1)
+            if response.length not in (None, 0):
+                return None
         finally:
             connection.close()
         if len(body) <= MAX_METADATA_BYTES:
             data = json.loads(body)
             if isinstance(data, dict):
                 return data
-    except (OSError, ValueError, RecursionError):
+    except (OSError, ValueError, RecursionError, http.client.HTTPException):
         pass
     return None
 
